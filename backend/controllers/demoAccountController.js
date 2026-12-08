@@ -1,33 +1,28 @@
+
 import pool from "../config/db.js";
-import { createPmexAccount } from "../services/pmexPlaywright.js";
 import { sendDemoAccountEmail } from "../services/demoAccountEmail.js";
 import { sendDemoAccountThankYouEmail } from "../services/demoAccountThankYouEmail.js";
 import { sendDiscordNotification } from "../utils/discordNotifier.js";
 
-
-
+// Update request status and admin comment
 export const updateDemoAccountStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status, comment } = req.body;
 
     const allowedStatuses = [
-      'pending',
-      'in_process',
-      'closed',
-      'rejected',
+      "pending",
+      "in_process",
+      "closed",
+      "rejected",
     ];
 
     if (!allowedStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid status',
+        message: "Invalid status",
       });
     }
-
-    // This depends on how verifyToken stores the authenticated user.
-    // Commonly it is req.user.id.
-    const updatedBy = req.user.id;
 
     const result = await pool.query(
       `
@@ -43,7 +38,7 @@ export const updateDemoAccountStatus = async (req, res) => {
       [
         status,
         comment?.trim() || null,
-        updatedBy,
+        req.user.id,
         id,
       ]
     );
@@ -51,27 +46,27 @@ export const updateDemoAccountStatus = async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({
         success: false,
-        message: 'Demo account not found',
+        message: "Demo account not found",
       });
     }
 
     return res.status(200).json({
       success: true,
-      message: 'Demo account updated successfully',
+      message: "Demo account updated successfully",
       account: result.rows[0],
     });
-
   } catch (error) {
-    console.error('Update demo account status error:', error);
+    console.error("Update demo account status error:", error);
 
     return res.status(500).json({
       success: false,
-      message: 'Failed to update demo account',
+      message: "Failed to update demo account",
     });
   }
 };
 
 
+// Get all demo account requests
 export const getDemoAccounts = async (req, res) => {
   try {
     const result = await pool.query(`
@@ -106,7 +101,6 @@ export const getDemoAccounts = async (req, res) => {
       success: true,
       accounts: result.rows,
     });
-
   } catch (error) {
     console.error("Get demo accounts error:", error);
 
@@ -118,6 +112,7 @@ export const getDemoAccounts = async (req, res) => {
 };
 
 
+// Generate random dummy phone number
 function generateRandomNumber() {
   return Array.from(
     { length: 10 },
@@ -125,133 +120,209 @@ function generateRandomNumber() {
   ).join("");
 }
 
+
+// Customer submits a demo account request
 export const createDemoAccount = async (req, res) => {
-    try {
-        const {
-            firstName,
-            lastName,
-            email,
-            phone
-        } = req.body;
+  try {
+    const {
+      firstName,
+      lastName,
+      email,
+      phone,
+    } = req.body;
 
-        if (!firstName || !lastName || !email || !phone) {
-            return res.status(400).json({
-                message: "All fields are required"
-            });
-        }
+    if (
+      !firstName?.trim() ||
+      !lastName?.trim() ||
+      !email?.trim() ||
+      !phone?.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "All fields are required",
+      });
+    }
 
-        // 1. Store real customer details
-        const result = await pool.query(
-            `
-            INSERT INTO demo_accounts
-            (first_name, last_name, email, phone)
-            VALUES ($1, $2, $3, $4)
-            RETURNING *
-            `,
-            [
-                firstName,
-                lastName,
-                email,
-                phone
-            ]
-        );
+    // 1. Save customer details
+    const result = await pool.query(
+      `
+      INSERT INTO demo_accounts
+      (first_name, last_name, email, phone)
+      VALUES ($1, $2, $3, $4)
+      RETURNING *
+      `,
+      [
+        firstName.trim(),
+        lastName.trim(),
+        email.trim(),
+        phone.trim(),
+      ]
+    );
 
-        const customer = result.rows[0];
+    const customer = result.rows[0];
+
+    // 2. Send Discord notification
+    void sendDiscordNotification({
+      type: "Demo Account Request",
+      name: `${customer.first_name} ${customer.last_name}`,
+      email: customer.email,
+      phone: customer.phone,
+      details: `Demo request ID: ${customer.id}`,
+    }).catch((error) => {
+      console.error("Discord notification error:", error);
+    });
+
+    // 3. Generate dummy details
+    const shortId = String(customer.id)
+      .replaceAll("-", "")
+      .slice(0, 8);
+
+    const cleanFirstName = customer.first_name
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    const cleanLastName = customer.last_name
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    const dummyEmail =
+      `${cleanFirstName}.${cleanLastName}.${shortId}@gmail.com`;
+
+    const dummyPhone = generateRandomNumber();
+
+    // 4. Save dummy details
+    await pool.query(
+      `
+      UPDATE demo_accounts
+      SET
+        dummy_email = $1,
+        dummy_phone = $2
+      WHERE id = $3
+      `,
+      [
+        dummyEmail,
+        dummyPhone,
+        customer.id,
+      ]
+    );
+
+    return res.status(201).json({
+      success: true,
+      message:
+        "Your demo account request has been received. Our team will process it and email your credentials.",
+    });
+  } catch (error) {
+    console.error("Create demo account error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to submit demo account request",
+    });
+  }
+};
 
 
-      void sendDiscordNotification({
-    type: "Demo Account Request",
-    name: `${customer.first_name} ${customer.last_name}`,
-    email: customer.email,
-    phone: customer.phone,
-    details: `Demo request ID: ${customer.id}`,
-});
+// Admin manually submits PMEX credentials
 
-        // 2. Generate an alias tied to this database record
-        const shortId = customer.id
-            .replaceAll("-", "")
-            .slice(0, 8);
+export const submitPmexCredentials = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { login, password } = req.body;
 
-        const cleanFirstName = firstName
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
+    if (
+      typeof login !== "string" ||
+      typeof password !== "string" ||
+      !login.trim() ||
+      !password.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "PMEX login and password are required",
+      });
+    }
 
-        const cleanLastName = lastName
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
+    // 1. Find customer request
+    const result = await pool.query(
+      `
+      SELECT
+        id,
+        first_name,
+        email,
+        pmex_login,
+        pmex_password
+      FROM demo_accounts
+      WHERE id = $1
+      `,
+      [id]
+    );
 
-        const dummyEmail =
-            `${cleanFirstName}.${cleanLastName}.${shortId}@gmail.com`;
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Demo account not found",
+      });
+    }
 
-        // Use an RVSPK-controlled/test number approved for this workflow
-        const dummyPhone = generateRandomNumber();
+    const customer = result.rows[0];
 
-        // 3. Save generated details
-        await pool.query(
-            `
-            UPDATE demo_accounts
-            SET
-                dummy_email = $1,
-                dummy_phone = $2
-            WHERE id = $3
-            `,
-            [
-                dummyEmail,
-                dummyPhone,
-                customer.id
-            ]
-        );
-
-        // 4. Create PMEX account
-        const pmex = await createPmexAccount({
-            firstName,
-            lastName,
-            email: dummyEmail,
-            phone: dummyPhone
-        });
-
-       // 5. Store PMEX credentials
-await pool.query(
-    `
-    UPDATE demo_accounts
-    SET
+    // 2. Save PMEX credentials without changing status
+    await pool.query(
+      `
+      UPDATE demo_accounts
+      SET
         pmex_login = $1,
         pmex_password = $2
-    WHERE id = $3
-    `,
-    [
-        pmex.login,
-        pmex.password,
-        customer.id
-    ]
-);
+      WHERE id = $3
+      `,
+      [
+        login.trim(),
+        password.trim(),
+        id,
+      ]
+    );
 
-        // 6. Email credentials to REAL customer email
-        await sendDemoAccountEmail({
-            email,
-            firstName,
-            login: pmex.login,
-            password: pmex.password
-        });
+    // 3. Email credentials to customer
+    try {
+      await sendDemoAccountEmail({
+        email: customer.email,
+        firstName: customer.first_name,
+        login: login.trim(),
+        password: password.trim(),
+      });
+    } catch (emailError) {
+      console.error("PMEX credentials email error:", emailError);
 
-        await sendDemoAccountThankYouEmail({
-    email,
-    firstName,
-});
-
-        return res.json({
-            success: true,
-            message:
-                "Demo account created. Credentials have been sent to your email."
-        });
-
-    } catch (error) {
-        console.error(error);
-
-        return res.status(500).json({
-            success: false,
-            message:
-                "Unable to create demo account"
-        });
+      return res.status(502).json({
+        success: false,
+        credentialsSaved: true,
+        message:
+          "Credentials were saved, but the email could not be sent. Please try again.",
+      });
     }
+
+    // 4. Send thank-you email
+    try {
+      await sendDemoAccountThankYouEmail({
+        email: customer.email,
+        firstName: customer.first_name,
+      });
+    } catch (thankYouError) {
+      console.error("Thank-you email error:", thankYouError);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message:
+        "PMEX credentials saved and emailed successfully.",
+    });
+
+  } catch (error) {
+    console.error("Submit PMEX credentials error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to submit PMEX credentials",
+    });
+  }
 };
+

@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 
 export const createPmexAccount = async (data) => {
   const browser = await chromium.launch({
-    headless: true,
+    headless: false,
   });
 
   const page = await browser.newPage();

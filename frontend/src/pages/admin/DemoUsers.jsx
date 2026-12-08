@@ -146,6 +146,12 @@ function DemoUsers() {
   const [saveSuccess, setSaveSuccess] =
     useState('');
 
+  // PMEX credentials
+  const [pmexLogin, setPmexLogin] = useState('');
+  const [pmexPassword, setPmexPassword] = useState('');
+  const [sendingCredentials, setSendingCredentials] = useState(false);
+  const [credentialsError, setCredentialsError] = useState('');
+
   // ─────────────────────────────────────────────
   // Fetch Accounts
   // ─────────────────────────────────────────────
@@ -202,18 +208,75 @@ function DemoUsers() {
       account.admin_comment || ''
     );
 
+    setPmexLogin(account.pmex_login || '');
+    setPmexPassword(account.pmex_password || '');
+
     setSaveError('');
     setSaveSuccess('');
+    setCredentialsError('');
   };
 
   const closeManageModal = () => {
-    if (saving) return;
+    if (saving || sendingCredentials) return;
 
     setSelectedAccount(null);
     setEditStatus('pending');
     setAdminComment('');
+    setPmexLogin('');
+    setPmexPassword('');
     setSaveError('');
     setSaveSuccess('');
+    setCredentialsError('');
+  };
+
+  const handleSendCredentials = async () => {
+    if (!selectedAccount) return;
+
+    if (!pmexLogin.trim() || !pmexPassword.trim()) {
+      setCredentialsError('Enter both the PMEX login and password.');
+      return;
+    }
+
+    try {
+      setSendingCredentials(true);
+      setCredentialsError('');
+
+      const response = await authFetch(
+        `${API_URL}/api/demo-accounts/${selectedAccount.id}/credentials`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            login: pmexLogin.trim(),
+            password: pmexPassword.trim(),
+          }),
+        }
+      );
+
+      if (!response) {
+        throw new Error('No response received from server');
+      }
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.error || 'Failed to send PMEX credentials'
+        );
+      }
+
+      await fetchAccounts();
+      setSelectedAccount(null);
+    } catch (error) {
+      console.error('Send PMEX credentials error:', error);
+      setCredentialsError(
+        error.message || 'Failed to send PMEX credentials'
+      );
+    } finally {
+      setSendingCredentials(false);
+    }
   };
 
   const handleSaveChanges = async () => {
@@ -2012,7 +2075,9 @@ function DemoUsers() {
           flex
           items-center
           justify-center
-          p-4
+          overflow-y-auto
+          p-3
+          sm:p-4
           bg-black/50
           backdrop-blur-sm
         ">
@@ -2030,6 +2095,9 @@ function DemoUsers() {
             z-10
             w-full
             max-w-lg
+            max-h-[calc(100dvh-1.5rem)]
+            flex
+            flex-col
             bg-card
             border
             border-border
@@ -2040,10 +2108,13 @@ function DemoUsers() {
 
             {/* Modal Header */}
             <div className="
-              px-6
-              py-5
+              px-5
+              sm:px-6
+              py-4
+              sm:py-5
               border-b
               border-border
+              flex-shrink-0
               flex
               items-start
               justify-between
@@ -2065,7 +2136,7 @@ function DemoUsers() {
                   text-muted-foreground
                   mt-1
                 ">
-                  Update the request status and add an admin comment.
+                  Add PMEX credentials, update the request status, or leave an admin comment.
                 </p>
 
               </div>
@@ -2073,7 +2144,7 @@ function DemoUsers() {
               <button
                 type="button"
                 onClick={closeManageModal}
-                disabled={saving}
+                disabled={saving || sendingCredentials}
                 className="
                   p-2
                   rounded-lg
@@ -2090,9 +2161,15 @@ function DemoUsers() {
 
             {/* Modal Body */}
             <div className="
-              px-6
-              py-5
+              px-5
+              sm:px-6
+              py-4
+              sm:py-5
               space-y-5
+              flex-1
+              min-h-0
+              overflow-y-auto
+              overscroll-contain
             ">
 
               {/* Customer */}
@@ -2132,6 +2209,115 @@ function DemoUsers() {
                   {selectedAccount.email}
                 </p>
 
+              </div>
+
+              {/* PMEX Credentials */}
+              <div className="
+                rounded-xl
+                border
+                border-border
+                p-4
+                space-y-3
+              ">
+                <div>
+                  <p className="
+                    text-sm
+                    font-semibold
+                    text-foreground
+                  ">
+                    PMEX Account Credentials
+                  </p>
+                  <p className="
+                    text-xs
+                    text-muted-foreground
+                    mt-1
+                  ">
+                    Enter the account details created manually in PMEX. They will be emailed to {selectedAccount.email}.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="
+                    block
+                    text-xs
+                    font-medium
+                    text-foreground
+                    mb-1.5
+                  ">
+                    PMEX Login
+                  </label>
+                  <Input
+                    type="text"
+                    value={pmexLogin}
+                    onChange={(e) => setPmexLogin(e.target.value)}
+                    disabled={sendingCredentials}
+                    placeholder="Enter PMEX login"
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div>
+                  <label className="
+                    block
+                    text-xs
+                    font-medium
+                    text-foreground
+                    mb-1.5
+                  ">
+                    PMEX Password
+                  </label>
+                  <Input
+                    type="text"
+                    value={pmexPassword}
+                    onChange={(e) => setPmexPassword(e.target.value)}
+                    disabled={sendingCredentials}
+                    placeholder="Enter PMEX password"
+                    autoComplete="new-password"
+                  />
+                </div>
+
+                {credentialsError && (
+                  <div className="
+                    rounded-lg
+                    border
+                    border-red-500/20
+                    bg-red-500/10
+                    px-3
+                    py-2.5
+                    text-xs
+                    text-red-600
+                  ">
+                    {credentialsError}
+                  </div>
+                )}
+
+                <Button
+                  type="button"
+                  onClick={handleSendCredentials}
+                  disabled={
+                    sendingCredentials ||
+                    !pmexLogin.trim() ||
+                    !pmexPassword.trim()
+                  }
+                  className="
+                    w-full
+                    bg-accent
+                    text-accent-foreground
+                    hover:bg-accent/90
+                  "
+                >
+                  {sendingCredentials ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Saving & Sending...
+                    </>
+                  ) : (
+                    <>
+                      <Mail className="h-4 w-4 mr-2" />
+                      Save & Send Credentials
+                    </>
+                  )}
+                </Button>
               </div>
 
               {/* Status */}
@@ -2366,11 +2552,14 @@ function DemoUsers() {
 
             {/* Modal Footer */}
             <div className="
-              px-6
-              py-4
+              px-5
+              sm:px-6
+              py-3
+              sm:py-4
               border-t
               border-border
               bg-muted/20
+              flex-shrink-0
               flex
               justify-end
               gap-3
@@ -2379,14 +2568,14 @@ function DemoUsers() {
               <Button
                 variant="outline"
                 onClick={closeManageModal}
-                disabled={saving}
+                disabled={saving || sendingCredentials}
               >
                 Cancel
               </Button>
 
               <Button
                 onClick={handleSaveChanges}
-                disabled={saving}
+                disabled={saving || sendingCredentials}
                 className="
                   bg-accent
                   text-accent-foreground
